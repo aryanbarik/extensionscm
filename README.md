@@ -1,6 +1,6 @@
 # Steam Community Market Listings Exporter
 
-Tampermonkey userscript to export all of your Steam Community Market listings to **JSON** or **CSV** with structured item properties (no default Steam description boilerplate). Fetches directly from Steam's `/market/mylistings` API so it works reliably after the Market UI overhaul.
+Tampermonkey userscript to export all of your Steam Community Market listings to **JSON** or **CSV** with structured item properties (no default Steam description boilerplate). Fetches directly from Steam's `/market/actions` (`QueryMyListings`) API so it works reliably after the Market UI overhaul.
 
 ## Install
 

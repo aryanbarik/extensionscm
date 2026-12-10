@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Community Market Listings Exporter
 // @namespace    https://steamcommunity.com/market
-// @version      1.0.0
+// @version      1.1.0
 // @description  Export all your Steam Community Market listings to JSON or CSV with clean TF2/item properties (Killstreaker, Sheen, War Paint/Skin, Wear, Applied Weapon, Unusual Effect, Spells, etc.). Immune to the Steam Market UI overhaul.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
@@ -224,11 +224,22 @@
       }
     }
 
-    // Pricing
-    const receiveMinor = typeof listing.price === 'number' ? listing.price : null;
-    const feeMinor = typeof listing.fee === 'number' ? listing.fee : 0;
-    const buyerPaysMinor = receiveMinor !== null ? receiveMinor + feeMinor : null;
-    const currency = resolveCurrency(listing.currencyid || listing.converted_currencyid);
+    // Pricing (Steam's new QueryMyListings returns numeric strings for price/steam_fee/publisher_fee)
+    const receiveMinor =
+      listing.price !== undefined && listing.price !== null && listing.price !== ''
+        ? parseInt(listing.price, 10)
+        : null;
+    const steamFee = parseInt(listing.steam_fee || 0, 10) || 0;
+    const publisherFee = parseInt(listing.publisher_fee || 0, 10) || 0;
+    const feeMinor =
+      listing.fee !== undefined && listing.fee !== null && listing.fee !== ''
+        ? parseInt(listing.fee, 10)
+        : steamFee + publisherFee;
+    const buyerPaysMinor =
+      receiveMinor !== null && !Number.isNaN(receiveMinor) ? receiveMinor + feeMinor : null;
+    const currency = resolveCurrency(
+      Number(listing.currencyid || listing.converted_currencyid || 0)
+    );
 
     // Quality & Grade
     const quality = getTagValue(tags, ['quality']) || '';
@@ -384,16 +395,15 @@
       customName = displayName.slice(2, -2);
     }
 
+    const timeCreatedNum = Number(listing.time_created || 0);
     const timeCreated =
-      typeof listing.time_created === 'number' && listing.time_created > 0
-        ? new Date(listing.time_created * 1000).toISOString()
-        : '';
+      timeCreatedNum > 0 ? new Date(timeCreatedNum * 1000).toISOString() : '';
 
     return {
       listing_id: String(listing.listingid || ''),
       status: statusLabel,
       appid,
-      asset_id: String(asset.id || asset.assetid || ''),
+      asset_id: String(asset.id || asset.assetid || listing.assetid || ''),
       item_name: marketHashName,
       custom_name: customName,
       item_kind: itemKind,
@@ -419,56 +429,47 @@
     };
   }
 
-  function mergeAsset(listing, assetsMap) {
-    const inlineAsset = listing.asset || {};
-    const appid = inlineAsset.appid;
-    const contextid = inlineAsset.contextid;
-    const assetid = inlineAsset.id || inlineAsset.assetid;
-
-    let nestedAsset = null;
-    if (
-      assetsMap &&
-      appid !== undefined &&
-      contextid !== undefined &&
-      assetid !== undefined &&
-      assetsMap[appid] &&
-      assetsMap[appid][contextid]
-    ) {
-      nestedAsset = assetsMap[appid][contextid][assetid] || null;
+  function mergeQueryItemAsset(entry) {
+    const listingAsset = (entry && entry.listing && entry.listing.asset) || {};
+    const description = (entry && entry.description) || {};
+    const merged = { ...listingAsset, ...description };
+    if (!merged.id && (listingAsset.id || listingAsset.assetid)) {
+      merged.id = listingAsset.id || listingAsset.assetid;
     }
-
-    if (!nestedAsset) return inlineAsset;
-
-    // Prefer whichever object actually contains descriptions & tags
-    const merged = { ...nestedAsset, ...inlineAsset };
-    if ((!merged.descriptions || merged.descriptions.length === 0) && nestedAsset.descriptions) {
-      merged.descriptions = nestedAsset.descriptions;
+    if ((!merged.descriptions || merged.descriptions.length === 0) && listingAsset.descriptions) {
+      merged.descriptions = listingAsset.descriptions;
     }
-    if ((!merged.tags || merged.tags.length === 0) && nestedAsset.tags) {
-      merged.tags = nestedAsset.tags;
+    if ((!merged.tags || merged.tags.length === 0) && listingAsset.tags) {
+      merged.tags = listingAsset.tags;
     }
     return merged;
   }
 
   // =========================================================================
-  // Steam Market API Fetcher (Pagination + Rate-Limit Backoff)
+  // Steam Market API Fetcher (/market/actions?q=QueryMyListings)
   // =========================================================================
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  async function fetchListingsPage(start, count, signal) {
-    const url = `https://steamcommunity.com/market/mylistings?norender=1&start=${start}&count=${count}`;
+  async function fetchListingsPage(start, count, category, signal) {
+    const url = new URL('/market/actions', window.location.origin);
+    url.searchParams.set('q', 'QueryMyListings');
+    url.searchParams.set('qp', JSON.stringify([start, count, { category, bGetAllData: true }]));
+
     let attempt = 0;
     const maxAttempts = 4;
 
     while (attempt < maxAttempts) {
       attempt++;
-      const resp = await fetch(url, {
+      const resp = await fetch(url.toString(), {
         method: 'GET',
         credentials: 'include',
-        headers: { Accept: 'application/json' },
+        headers: {
+          Accept: 'application/json',
+          'x-valve-request-type': 'queryAction',
+        },
         signal,
       });
 
@@ -481,78 +482,74 @@
         continue;
       }
 
-      if (!resp.ok) {
-        throw new Error(`Steam API returned HTTP ${resp.status}. Make sure you are logged in.`);
+      if (resp.status === 401) {
+        throw new Error('Steam returned HTTP 401 (Not logged in). Please sign in to Steam and refresh.');
       }
 
-      const data = await resp.json();
-      if (!data || data.success === false) {
-        throw new Error('Steam returned an unsuccessful response. Please refresh and ensure you are signed in.');
+      if (!resp.ok) {
+        throw new Error(`Steam API returned HTTP ${resp.status} for QueryMyListings (${category}).`);
+      }
+
+      const payload = await resp.json();
+      const data = payload && payload.data;
+      if (!data || (data.eResult !== undefined && data.eResult !== 1)) {
+        const code = data ? data.eResult : 'unknown';
+        throw new Error(`Steam QueryMyListings failed (eResult=${code}). Please refresh and try again.`);
       }
       return data;
     }
   }
 
   async function fetchAllListings({ includeConfirm, includeOnHold, onProgress, signal }) {
-    const pageSize = 100;
-    let start = 0;
-    let totalCount = null;
+    const pageSize = 50;
+    const categories = [{ key: 'active', label: 'active' }];
+    if (includeConfirm) categories.push({ key: 'pendingconfirmation', label: 'awaiting_confirmation' });
+    if (includeOnHold) categories.push({ key: 'onhold', label: 'on_hold' });
+
     const results = [];
     const seenIds = new Set();
 
-    while (true) {
-      if (signal && signal.aborted) {
-        throw new Error('Export cancelled.');
-      }
+    for (const cat of categories) {
+      let start = 0;
+      let totalCount = null;
 
-      const page = await fetchListingsPage(start, pageSize, signal);
-
-      if (totalCount === null) {
-        totalCount = Number(page.total_count || page.num_active_listings || 0);
-
-        // Pending confirmation & on-hold listings are returned on the first page
-        if (includeConfirm && Array.isArray(page.listings_to_confirm)) {
-          for (const item of page.listings_to_confirm) {
-            const id = String(item.listingid || '');
-            if (id && seenIds.has(id)) continue;
-            if (id) seenIds.add(id);
-            results.push(parseListing(item, mergeAsset(item, page.assets), 'awaiting_confirmation'));
-          }
+      while (true) {
+        if (signal && signal.aborted) {
+          throw new Error('Export cancelled.');
         }
-        if (includeOnHold && Array.isArray(page.listings_on_hold)) {
-          for (const item of page.listings_on_hold) {
-            const id = String(item.listingid || '');
-            if (id && seenIds.has(id)) continue;
-            if (id) seenIds.add(id);
-            results.push(parseListing(item, mergeAsset(item, page.assets), 'on_hold'));
-          }
+
+        const page = await fetchListingsPage(start, pageSize, cat.key, signal);
+        if (totalCount === null) {
+          totalCount = Number(page.cTotal || 0);
         }
+
+        const items = Array.isArray(page.rgItems) ? page.rgItems : [];
+        for (const entry of items) {
+          const listing = (entry && entry.listing) || entry || {};
+          const id = String(listing.listingid || '');
+          if (id && seenIds.has(id)) continue;
+          if (id) seenIds.add(id);
+          results.push(parseListing(listing, mergeQueryItemAsset(entry), cat.label));
+        }
+
+        start += items.length;
+
+        if (onProgress) {
+          onProgress({
+            category: cat.label,
+            fetched: Math.min(start, totalCount || start),
+            total: totalCount || start,
+            totalCollected: results.length,
+          });
+        }
+
+        if (items.length === 0 || (totalCount !== null && start >= totalCount)) {
+          break;
+        }
+
+        // Gentle delay between pages to avoid HTTP 429
+        await sleep(350);
       }
-
-      const activeListings = Array.isArray(page.listings) ? page.listings : [];
-      for (const item of activeListings) {
-        const id = String(item.listingid || '');
-        if (id && seenIds.has(id)) continue;
-        if (id) seenIds.add(id);
-        results.push(parseListing(item, mergeAsset(item, page.assets), 'active'));
-      }
-
-      start += activeListings.length;
-
-      if (onProgress) {
-        onProgress({
-          fetched: Math.min(start, totalCount || start),
-          total: totalCount || start,
-          totalCollected: results.length,
-        });
-      }
-
-      if (activeListings.length === 0 || (totalCount !== null && start >= totalCount)) {
-        break;
-      }
-
-      // Gentle delay between pages to avoid HTTP 429
-      await sleep(450);
     }
 
     return results;
@@ -937,10 +934,10 @@
           includeConfirm: optConfirm.checked,
           includeOnHold: optHold.checked,
           signal: activeAbortController.signal,
-          onProgress: ({ fetched, total, totalCollected }) => {
+          onProgress: ({ category, fetched, total, totalCollected }) => {
             const pct = total > 0 ? Math.min(100, Math.round((fetched / total) * 100)) : 100;
             barFill.style.width = `${pct}%`;
-            setStatus(`Fetched ${fetched} / ${total} active listings (${totalCollected} total)...`);
+            setStatus(`Fetched ${fetched} / ${total} ${category} listings (${totalCollected} total)...`);
           },
         });
 
