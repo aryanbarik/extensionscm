@@ -1,13 +1,18 @@
-# Steam Community Market Listings Exporter
+# Steam Community Market Toolkit
 
-Tampermonkey userscript to export all of your Steam Community Market listings to **JSON** or **CSV** with structured item properties (no default Steam description boilerplate). Fetches directly from Steam's `/market/actions` (`QueryMyListings`) API so it works reliably after the Market UI overhaul.
+Tampermonkey userscripts built for the updated Steam Community Market (React/SSR UI & `/market/actions` API).
 
-## Install
+## Scripts
 
-1. Click [**Install `scm-listings-exporter.user.js`**](https://raw.githubusercontent.com/aryanbarik/extensionscm/main/scm-listings-exporter.user.js) ([view source](https://github.com/aryanbarik/extensionscm/blob/main/scm-listings-exporter.user.js)).
-2. Open [Steam Community Market](https://steamcommunity.com/market/) while signed in, click **SCM Export** in the bottom-right corner, and export as JSON or CSV.
+| Script | What it does | Install |
+| --- | --- | --- |
+| [**Listings Exporter**](https://github.com/aryanbarik/extensionscm/blob/main/scm-listings-exporter.user.js) | Exports all active, pending confirmation, and on-hold SCM listings to **JSON** or **CSV** with structured TF2 properties (Killstreaker, Sheen, War Paint/Skin, Wear, Applied Weapon, Unusual Effect, Spells, etc.) and no default Steam boilerplate. | [**Install**](https://raw.githubusercontent.com/aryanbarik/extensionscm/main/scm-listings-exporter.user.js) |
+| [**Key Price Normalizer**](https://github.com/aryanbarik/extensionscm/blob/main/scm-key-price-normalizer.user.js) | Appends live TF2 Mann Co. Supply Crate Key equivalents (e.g. `9.30 keys`) next to prices across the Steam Community Market in your wallet currency. | [**Install**](https://raw.githubusercontent.com/aryanbarik/extensionscm/main/scm-key-price-normalizer.user.js) |
+| [**TF2 Market Quick Links**](https://github.com/aryanbarik/extensionscm/blob/main/scm-tf2-market-links.user.js) | Adds quick price-comparison links to **Backpack.tf**, **Marketplace.tf**, and **Mannco.store** on TF2 item pages (`/market/listings/440/...`). | [**Install**](https://raw.githubusercontent.com/aryanbarik/extensionscm/main/scm-tf2-market-links.user.js) |
 
-## Exported Fields
+Open [Steam Community Market](https://steamcommunity.com/market/) after installing any script above.
+
+## Listings Exporter Fields
 
 | Category | Fields |
 | --- | --- |
