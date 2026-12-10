@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Community Market Killstreak Combo Badges
 // @namespace    https://steamcommunity.com/market
-// @version      1.0.0
+// @version      1.1.0
 // @description  Displays color-coded TF2 Killstreaker eye effects and Sheens directly on Steam Community Market listing rows without clicking into them.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
@@ -17,105 +17,27 @@
   const WRAP_CLASS = 'scm-ks-badges';
 
   // =========================================================================
-  // Official TF2 Sheen & Killstreaker Color Palettes
+  // Subtle TF2 Sheen Dots & Killstreaker Icons (Calm Dark-UI Palette)
   // =========================================================================
 
-  const SHEEN_STYLES = {
-    'team shine': {
-      bg: 'linear-gradient(90deg, rgba(184, 56, 59, 0.55) 0%, rgba(88, 133, 162, 0.55) 100%)',
-      border: '#e06c75',
-      color: '#ffffff',
-      dot: 'linear-gradient(135deg, #ef4444 50%, #3b82f6 50%)',
-    },
-    'deadly daffodil': {
-      bg: 'rgba(234, 179, 8, 0.22)',
-      border: '#facc15',
-      color: '#fef08a',
-      dot: '#facc15',
-    },
-    manndarin: {
-      bg: 'rgba(249, 115, 22, 0.24)',
-      border: '#fb923c',
-      color: '#fed7aa',
-      dot: '#f97316',
-    },
-    'mean green': {
-      bg: 'rgba(132, 204, 22, 0.22)',
-      border: '#a3e635',
-      color: '#ecfccb',
-      dot: '#84cc16',
-    },
-    'agonizing emerald': {
-      bg: 'rgba(16, 185, 129, 0.24)',
-      border: '#34d399',
-      color: '#a7f3d0',
-      dot: '#10b981',
-    },
-    'villainous violet': {
-      bg: 'rgba(168, 85, 247, 0.24)',
-      border: '#c084fc',
-      color: '#f3e8ff',
-      dot: '#a855f7',
-    },
-    'hot rod': {
-      bg: 'rgba(236, 72, 153, 0.24)',
-      border: '#f472b6',
-      color: '#fce7f3',
-      dot: '#ec4899',
-    },
+  const SHEEN_DOTS = {
+    'team shine': 'linear-gradient(135deg, #d94c4f 50%, #4b8ec2 50%)',
+    'deadly daffodil': '#e5c04b',
+    manndarin: '#e68639',
+    'mean green': '#8bc34a',
+    'agonizing emerald': '#2eb886',
+    'villainous violet': '#9b6ee3',
+    'hot rod': '#e05d97',
   };
 
-  const KILLSTREAKER_STYLES = {
-    'fire horns': {
-      icon: '🔥',
-      bg: 'rgba(234, 88, 12, 0.24)',
-      border: '#f97316',
-      color: '#fdba74',
-    },
-    tornado: {
-      icon: '🌪',
-      bg: 'rgba(6, 182, 212, 0.22)',
-      border: '#22d3ee',
-      color: '#a5f3fc',
-    },
-    flames: {
-      icon: '☄',
-      bg: 'rgba(220, 38, 38, 0.24)',
-      border: '#ef4444',
-      color: '#fca5a5',
-    },
-    singularity: {
-      icon: '✦',
-      bg: 'rgba(99, 102, 241, 0.24)',
-      border: '#818cf8',
-      color: '#c7d2fe',
-    },
-    'cerebral discharge': {
-      icon: '⚡',
-      bg: 'rgba(14, 165, 233, 0.24)',
-      border: '#38bdf8',
-      color: '#bae6fd',
-    },
-    incinerator: {
-      icon: '💨',
-      bg: 'rgba(161, 161, 170, 0.22)',
-      border: '#d4d4d8',
-      color: '#f4f4f5',
-    },
-    'hypno-beam': {
-      icon: '◎',
-      bg: 'rgba(217, 70, 239, 0.24)',
-      border: '#e879f9',
-      color: '#f5d0fe',
-    },
-  };
-
-  const FALLBACK_STYLE = {
-    icon: '★',
-    bg: 'rgba(102, 192, 244, 0.18)',
-    border: '#66c0f4',
-    color: '#c7d5e0',
-    dot: '#66c0f4',
+  const KILLSTREAKER_ICONS = {
+    'fire horns': '🔥',
+    tornado: '🌪',
+    flames: '☄',
+    singularity: '✦',
+    'cerebral discharge': '⚡',
+    incinerator: '💨',
+    'hypno-beam': '◎',
   };
 
   // =========================================================================
@@ -235,14 +157,15 @@
       .scm-ks-pill {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
         padding: 2px 8px;
         border-radius: 4px;
-        border: 1px solid transparent;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #d6e0ea;
         font-size: 11px;
-        font-weight: 700;
+        font-weight: 600;
         line-height: 1.4;
-        letter-spacing: 0.01em;
         white-space: nowrap;
       }
       .scm-ks-dot {
@@ -250,7 +173,6 @@
         height: 8px;
         border-radius: 50%;
         flex-shrink: 0;
-        box-shadow: 0 0 4px rgba(0, 0, 0, 0.5);
       }
     `;
     document.head.appendChild(style);
@@ -262,29 +184,23 @@
     wrap.dataset.scmKsId = listingId;
 
     if (info.killstreaker) {
-      const st = KILLSTREAKER_STYLES[info.killstreaker.toLowerCase()] || FALLBACK_STYLE;
+      const icon = KILLSTREAKER_ICONS[info.killstreaker.toLowerCase()] || '★';
       const pill = document.createElement('span');
       pill.className = 'scm-ks-pill';
-      pill.style.background = st.bg;
-      pill.style.borderColor = st.border;
-      pill.style.color = st.color;
       pill.title = `Killstreaker: ${info.killstreaker}`;
-      pill.textContent = `${st.icon} ${info.killstreaker}`;
+      pill.textContent = `${icon} ${info.killstreaker}`;
       wrap.appendChild(pill);
     }
 
     if (info.sheen) {
-      const st = SHEEN_STYLES[info.sheen.toLowerCase()] || FALLBACK_STYLE;
+      const dotColor = SHEEN_DOTS[info.sheen.toLowerCase()] || '#66c0f4';
       const pill = document.createElement('span');
       pill.className = 'scm-ks-pill';
-      pill.style.background = st.bg;
-      pill.style.borderColor = st.border;
-      pill.style.color = st.color;
       pill.title = `Sheen: ${info.sheen}`;
 
       const dot = document.createElement('span');
       dot.className = 'scm-ks-dot';
-      dot.style.background = st.dot;
+      dot.style.background = dotColor;
 
       const label = document.createElement('span');
       label.textContent = info.sheen;
