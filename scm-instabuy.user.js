@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Community Market InstaBuy
 // @namespace    https://steamcommunity.com/market
-// @version      1.0.0
+// @version      1.0.1
 // @description  Adds a 1-click InstaBuy button next to Buy buttons on Steam Community Market listings using your saved Steam billing info.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
@@ -241,44 +241,45 @@
         margin-left: 6px;
         padding: 4px 10px;
         border-radius: 3px;
-        border: 1px solid #d97706;
-        background: linear-gradient(135deg, #b45309 0%, #92400e 100%);
-        color: #fef3c7;
+        border: 1px solid #3c5266;
+        background: #233240;
+        color: #c2d6e8;
         font-family: inherit;
         font-size: 12px;
-        font-weight: 700;
+        font-weight: 600;
         line-height: 1.4;
         cursor: pointer;
         white-space: nowrap;
-        transition: filter 0.12s ease, transform 0.1s ease, background 0.15s ease;
+        transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
       }
       .${BTN_CLASS}:hover:not(:disabled) {
-        filter: brightness(1.15);
-        transform: translateY(-1px);
+        background: #2d4154;
+        border-color: #53728c;
+        color: #ffffff;
       }
       .${BTN_CLASS}:disabled {
-        opacity: 0.7;
+        opacity: 0.65;
         cursor: default;
       }
       .${BTN_CLASS}.scm-ib-busy {
-        background: #2a475e;
-        border-color: #66c0f4;
-        color: #66c0f4;
+        background: #1f2b36;
+        border-color: #3d566b;
+        color: #8fb3cc;
       }
       .${BTN_CLASS}.scm-ib-done {
-        background: #3d6b1a;
-        border-color: #7ea64b;
-        color: #d2efa9;
+        background: #243822;
+        border-color: #466b41;
+        color: #a9d4a1;
       }
       .${BTN_CLASS}.scm-ib-confirm {
-        background: #1d4ed8;
-        border-color: #60a5fa;
-        color: #dbeafe;
+        background: #1f3047;
+        border-color: #42668f;
+        color: #b4d2f2;
       }
       .${BTN_CLASS}.scm-ib-err {
-        background: #7f1d1d;
-        border-color: #ef4444;
-        color: #fecaca;
+        background: #3d2224;
+        border-color: #703b3f;
+        color: #e0a6aa;
       }
     `;
     document.head.appendChild(style);

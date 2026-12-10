@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Community Market TF2 Quick Links
 // @namespace    https://steamcommunity.com/market
-// @version      1.1.0
+// @version      1.1.1
 // @description  Adds quick price-comparison links to Backpack.tf, Marketplace.tf, and Mannco.store on TF2 Steam Community Market item pages.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
@@ -152,17 +152,17 @@
         display: flex;
         align-items: center;
         gap: 6px;
-        background: #171a21;
-        border: 1px solid #3c5a72;
-        border-radius: 8px;
-        padding: 7px 10px;
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+        background: rgba(23, 26, 33, 0.94);
+        border: 1px solid #2e3b47;
+        border-radius: 6px;
+        padding: 6px 9px;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
       }
       .label {
-        color: #8f98a0;
-        font-weight: 600;
+        color: #8a96a3;
+        font-weight: 500;
         margin-right: 4px;
-        max-width: 220px;
+        max-width: 200px;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -171,32 +171,24 @@
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        padding: 5px 10px;
+        padding: 4px 9px;
         border-radius: 4px;
+        background: #212a33;
+        border: 1px solid #32404d;
+        color: #c2cfd9;
         font-weight: 600;
         text-decoration: none;
-        transition: filter 0.12s ease, transform 0.12s ease;
+        transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
         white-space: nowrap;
       }
       a.link-btn:hover {
-        filter: brightness(1.15);
-        transform: translateY(-1px);
+        background: #2b3744;
+        border-color: #4a5e70;
+        color: #ffffff;
       }
-      .bp {
-        background: #2b4c65;
-        color: #7cc5ff;
-        border: 1px solid #3f6f91;
-      }
-      .mp {
-        background: #224a38;
-        color: #6ee7b7;
-        border: 1px solid #2f6f52;
-      }
-      .mc {
-        background: #4e341c;
-        color: #fbbf24;
-        border: 1px solid #7c5228;
-      }
+      .bp { border-left: 2px solid #4c7ea3; }
+      .mp { border-left: 2px solid #488a6e; }
+      .mc { border-left: 2px solid #9e7740; }
     </style>
     <div class="bar">
       <span class="label" id="itemLabel"></span>

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Community Market Key Price Normalizer
 // @namespace    https://steamcommunity.com/market
-// @version      1.2.0
+// @version      1.2.1
 // @description  Displays Steam Community Market prices normalized by the live TF2 Mann Co. Supply Crate Key price, with a toggle between decimal keys and keys + ref.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
@@ -331,11 +331,11 @@
         margin-left: 5px;
         padding: 1px 5px;
         border-radius: 3px;
-        background: rgba(102, 192, 244, 0.14);
-        border: 1px solid rgba(102, 192, 244, 0.35);
-        color: #66c0f4;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        color: #9cb4c9;
         font-size: 0.82em;
-        font-weight: 600;
+        font-weight: 500;
         line-height: 1.3;
         white-space: nowrap;
         vertical-align: baseline;
@@ -480,19 +480,19 @@
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           font-size: 12px;
           font-weight: 600;
-          color: #66c0f4;
+          color: #b8c7d4;
           background: rgba(23, 26, 33, 0.92);
-          border: 1px solid #3c5a72;
-          border-radius: 18px;
+          border: 1px solid #2f3d4a;
+          border-radius: 16px;
           padding: 6px 12px;
           cursor: pointer;
-          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-          transition: border-color 0.12s ease, color 0.12s ease, transform 0.1s ease;
+          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+          transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
         }
         button:hover {
-          border-color: #66c0f4;
+          background: #232d37;
+          border-color: #495d70;
           color: #ffffff;
-          transform: translateY(-1px);
         }
       </style>
       <button id="toggleBtn" type="button"></button>
