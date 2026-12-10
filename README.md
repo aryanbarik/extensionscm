@@ -4,9 +4,8 @@ Tampermonkey userscript to export all of your Steam Community Market listings to
 
 ## Install
 
-1. Install Tampermonkey ([Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) · [Firefox](https://addons.mozilla.org/en-US/firefox/addon/tampermonkey/) · [Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd)).
-2. Click [**Install `scm-listings-exporter.user.js`**](https://raw.githubusercontent.com/aryanbarik/extensionscm/main/scm-listings-exporter.user.js) ([view source](https://github.com/aryanbarik/extensionscm/blob/main/scm-listings-exporter.user.js)).
-3. Open [Steam Community Market](https://steamcommunity.com/market/) while signed in, click **SCM Export** in the bottom-right corner, and export as JSON or CSV.
+1. Click [**Install `scm-listings-exporter.user.js`**](https://raw.githubusercontent.com/aryanbarik/extensionscm/main/scm-listings-exporter.user.js) ([view source](https://github.com/aryanbarik/extensionscm/blob/main/scm-listings-exporter.user.js)).
+2. Open [Steam Community Market](https://steamcommunity.com/market/) while signed in, click **SCM Export** in the bottom-right corner, and export as JSON or CSV.
 
 ## Exported Fields
 
