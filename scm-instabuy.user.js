@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Community Market InstaBuy
 // @namespace    https://steamcommunity.com/market
-// @version      1.0.1
+// @version      1.0.2
 // @description  Adds a 1-click InstaBuy button next to Buy buttons on Steam Community Market listings using your saved Steam billing info.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
@@ -290,7 +290,7 @@
     btn.type = 'button';
     btn.className = BTN_CLASS;
     btn.dataset.listingId = String(listing.listingid);
-    btn.textContent = '⚡ InstaBuy';
+    btn.textContent = 'InstaBuy';
     btn.title = `Instantly purchase listing #${listing.listingid} (${listing.strSubtotal || ''}) using your saved Steam billing info`;
 
     let pendingConfirmationId = '0';
