@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Community Market TF2 Quick Links
 // @namespace    https://steamcommunity.com/market
-// @version      1.0.0
+// @version      1.1.0
 // @description  Adds quick price-comparison links to Backpack.tf, Marketplace.tf, and Mannco.store on TF2 Steam Community Market item pages.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
@@ -109,17 +109,19 @@
   }
 
   function extractTf2MarketHashName(pathname) {
-    const match = pathname.match(/^\/market\/listings\/440\/([^/?#]+)/);
+    const match = pathname.match(/^\/market\/listings\/440\/([^/?#]+)(?:\/([^/?#]+))?/);
     if (!match) return null;
+    // Steam 2026 grouped items use /market/listings/440/<group>/<bucket_hash_name>
+    const raw = match[2] || match[1];
     try {
-      return decodeURIComponent(match[1]);
+      return decodeURIComponent(raw);
     } catch (_) {
-      return match[1];
+      return raw;
     }
   }
 
   // =========================================================================
-  // Floating Quick-Links Bar (Shadow DOM, SPA-aware)
+  // Floating Quick-Links Bar (Shadow DOM on <html>, immune to React hydration)
   // =========================================================================
 
   const host = document.createElement('div');
@@ -129,7 +131,14 @@
   host.style.left = '20px';
   host.style.zIndex = '999998';
   host.style.display = 'none';
-  document.body.appendChild(host);
+
+  function ensureMounted() {
+    const mountTarget = document.documentElement || document.body;
+    if (mountTarget && !host.isConnected) {
+      mountTarget.appendChild(host);
+    }
+  }
+  ensureMounted();
 
   const shadow = host.attachShadow({ mode: 'open' });
   shadow.innerHTML = `
@@ -205,6 +214,7 @@
   let lastHashName = null;
 
   function syncToUrl() {
+    ensureMounted();
     const hashName = extractTf2MarketHashName(window.location.pathname);
     if (!hashName) {
       host.style.display = 'none';
@@ -212,6 +222,7 @@
       return;
     }
 
+    host.style.display = 'block';
     if (hashName === lastHashName) return;
     lastHashName = hashName;
 
@@ -220,7 +231,6 @@
     linkBp.href = buildBackpackTfUrl(hashName);
     linkMp.href = buildMarketplaceTfUrl(hashName);
     linkMc.href = buildManncoStoreUrl(hashName);
-    host.style.display = 'block';
   }
 
   // Watch SPA route changes (Steam Market 2026 uses React Router / History API)
