@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Community Market Key Price Normalizer
 // @namespace    https://steamcommunity.com/market
-// @version      1.0.0
+// @version      1.1.0
 // @description  Displays Steam Community Market prices normalized by the live TF2 Mann Co. Supply Crate Key price in your wallet currency.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
@@ -166,15 +166,15 @@
 
   function buildPriceRegex(currencyCfg) {
     const sym = escapeRegex(currencyCfg.strSymbol.trim());
-    const numPattern = `\\d{1,3}(?:[.,\\s]\\d{3})*(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?`;
+    const numPattern = `\\d{1,3}(?:[.,\\s\\u00a0]\\d{3})*(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?`;
 
     if (currencyCfg.bSuffixSymbol) {
-      // e.g. "20,00€", "20.00 pуб.", "(20,00€)"
-      return new RegExp(`^\\(?\\s*(${numPattern})\\s*${sym}\\s*\\)?$`);
+      // Matches standalone or inline prices, e.g. "20,00€", "2,10€ or less", "(20,00€)"
+      return new RegExp(`(?<![\\d.,])(${numPattern})[\\s\\u00a0]*${sym}(?![A-Za-z])`);
     }
-    // e.g. "$20.00", "CDN$ 20.00", "($20.00)", "$20.00 USD"
+    // Matches standalone or inline prices, e.g. "$20.00", "$2.10 or less", "($17.39)", "requests to buy at $2.10 or lower"
     return new RegExp(
-      `^\\(?\\s*(?:[A-Z]{1,3})?${sym}\\s*(${numPattern})(?:\\s+[A-Z]{3})?\\s*\\)?$`
+      `(?:\\b[A-Z]{1,3})?${sym}[\\s\\u00a0]*(${numPattern})(?:[\\s\\u00a0]+[A-Z]{3}\\b)?`
     );
   }
 
@@ -249,10 +249,10 @@
       if (!parent) continue;
       if (SKIP_TAGS.has(parent.tagName)) continue;
       if (parent.classList.contains(BADGE_CLASS)) continue;
-      if (parent.closest(`.${BADGE_CLASS}, #scm-exporter-host, #scm-tf2-links-host`)) continue;
+      if (parent.closest(`svg, .${BADGE_CLASS}, #scm-exporter-host, #scm-tf2-links-host`)) continue;
 
       const text = node.nodeValue ? node.nodeValue.trim() : '';
-      if (!text || text.length > 32) continue;
+      if (!text || text.length > 140) continue;
 
       const m = text.match(currentPriceRegex);
       if (!m) continue;
@@ -260,16 +260,16 @@
       const priceVal = parsePriceString(m[1], currentCurrencyCfg.strDecimalSymbol);
       if (!priceVal) continue;
 
-      matches.push({ node, parent, text, priceVal });
+      matches.push({ node, parent, matchedText: m[0].trim(), priceVal });
     }
 
     const keyRaw = activeKeyRawLabel();
     const modeLabel = getPriceMode();
 
-    for (const { node, parent, text, priceVal } of matches) {
+    for (const { node, parent, matchedText, priceVal } of matches) {
       const keys = priceVal / keyPrice;
       const badgeText = formatKeys(keys);
-      const tooltip = `${text} ÷ ${keyRaw}/key (TF2 Mann Co. Supply Crate Key ${modeLabel} price)`;
+      const tooltip = `${matchedText} ÷ ${keyRaw}/key (TF2 Mann Co. Supply Crate Key ${modeLabel} price)`;
 
       const nextEl = node.nextSibling;
       if (
