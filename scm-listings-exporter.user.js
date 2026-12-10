@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Community Market Listings Exporter
 // @namespace    https://steamcommunity.com/market
-// @version      1.1.0
-// @description  Export all your Steam Community Market listings to JSON or CSV with clean TF2/item properties (Killstreaker, Sheen, War Paint/Skin, Wear, Applied Weapon, Unusual Effect, Spells, etc.). Immune to the Steam Market UI overhaul.
+// @version      1.2.0
+// @description  Export all your Steam Community Market sell listings and buy orders to JSON or CSV with clean TF2/item properties (Killstreaker, Sheen, War Paint/Skin, Wear, Applied Weapon, Unusual Effect, Spells, etc.). Shown on /market/activelistings and /market/buyorders.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
 // @grant        GM_registerMenuCommand
@@ -429,6 +429,52 @@
     };
   }
 
+  function parseBuyOrder(entry) {
+    const order = (entry && entry.order) || entry || {};
+    const desc = (entry && entry.description) || {};
+    const parsedItem = parseListing(
+      {
+        listingid: order.buy_orderid,
+        price: order.price,
+        fee: 0,
+        currencyid: order.wallet_currency,
+      },
+      desc,
+      'buy_order'
+    );
+
+    const quantity = parseInt(order.quantity || 0, 10) || 0;
+    const quantityRemaining = parseInt(order.quantity_remaining || 0, 10) || 0;
+    const quantityPurchased = Math.max(0, quantity - quantityRemaining);
+    const bidPrice = centsToAmount(
+      order.price !== undefined && order.price !== null && order.price !== ''
+        ? parseInt(order.price, 10)
+        : null
+    );
+    const totalRemainingValue =
+      bidPrice !== null ? Number((bidPrice * quantityRemaining).toFixed(2)) : null;
+
+    return {
+      buy_order_id: String(order.buy_orderid || ''),
+      appid: parsedItem.appid,
+      item_name: parsedItem.item_name,
+      item_kind: parsedItem.item_kind,
+      quality: parsedItem.quality,
+      grade: parsedItem.grade,
+      bid_price: bidPrice,
+      currency: resolveCurrency(Number(order.wallet_currency || 0)),
+      quantity,
+      quantity_remaining: quantityRemaining,
+      quantity_purchased: quantityPurchased,
+      total_remaining_value: totalRemainingValue,
+      killstreak_tier: parsedItem.killstreak_tier,
+      skin_name: parsedItem.skin_name,
+      wear: parsedItem.wear,
+      applied_to: parsedItem.applied_to,
+      festivized: parsedItem.festivized,
+    };
+  }
+
   function mergeQueryItemAsset(entry) {
     const listingAsset = (entry && entry.listing && entry.listing.asset) || {};
     const description = (entry && entry.description) || {};
@@ -555,6 +601,100 @@
     return results;
   }
 
+  async function fetchBuyOrdersPage(start, count, signal) {
+    const url = new URL('/market/actions', window.location.origin);
+    url.searchParams.set('q', 'QueryMyBuyOrders');
+    url.searchParams.set('qp', JSON.stringify([start, count, true]));
+
+    let attempt = 0;
+    const maxAttempts = 4;
+
+    while (attempt < maxAttempts) {
+      attempt++;
+      const resp = await fetch(url.toString(), {
+        method: 'GET',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          'x-valve-request-type': 'queryAction',
+        },
+        signal,
+      });
+
+      if (resp.status === 429) {
+        const waitMs = 3000 * attempt;
+        if (attempt >= maxAttempts) {
+          throw new Error('Steam rate-limited requests (HTTP 429). Wait a minute and try again.');
+        }
+        await sleep(waitMs);
+        continue;
+      }
+
+      if (resp.status === 401) {
+        throw new Error('Steam returned HTTP 401 (Not logged in). Please sign in to Steam and refresh.');
+      }
+
+      if (!resp.ok) {
+        throw new Error(`Steam API returned HTTP ${resp.status} for QueryMyBuyOrders.`);
+      }
+
+      const payload = await resp.json();
+      const data = payload && payload.data;
+      if (!data || (data.eResult !== undefined && data.eResult !== 1)) {
+        const code = data ? data.eResult : 'unknown';
+        throw new Error(`Steam QueryMyBuyOrders failed (eResult=${code}). Please refresh and try again.`);
+      }
+      return data;
+    }
+  }
+
+  async function fetchAllBuyOrders({ onProgress, signal }) {
+    const pageSize = 50;
+    let start = 0;
+    let totalCount = null;
+    const results = [];
+    const seenIds = new Set();
+
+    while (true) {
+      if (signal && signal.aborted) {
+        throw new Error('Export cancelled.');
+      }
+
+      const page = await fetchBuyOrdersPage(start, pageSize, signal);
+      if (totalCount === null) {
+        totalCount = Number(page.cTotal || 0);
+      }
+
+      const items = Array.isArray(page.rgItems) ? page.rgItems : [];
+      for (const entry of items) {
+        const order = (entry && entry.order) || entry || {};
+        const id = String(order.buy_orderid || '');
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        results.push(parseBuyOrder(entry));
+      }
+
+      start += items.length;
+
+      if (onProgress) {
+        onProgress({
+          category: 'buy orders',
+          fetched: Math.min(start, totalCount || start),
+          total: totalCount || start,
+          totalCollected: results.length,
+        });
+      }
+
+      if (items.length === 0 || (totalCount !== null && start >= totalCount)) {
+        break;
+      }
+
+      await sleep(350);
+    }
+
+    return results;
+  }
+
   // =========================================================================
   // Export Formatters (JSON & CSV)
   // =========================================================================
@@ -588,6 +728,26 @@
     'created_at',
   ];
 
+  const BUY_ORDER_CSV_COLUMNS = [
+    'buy_order_id',
+    'appid',
+    'item_name',
+    'item_kind',
+    'quality',
+    'grade',
+    'bid_price',
+    'currency',
+    'quantity',
+    'quantity_remaining',
+    'quantity_purchased',
+    'total_remaining_value',
+    'killstreak_tier',
+    'skin_name',
+    'wear',
+    'applied_to',
+    'festivized',
+  ];
+
   function csvEscape(value) {
     if (value === null || value === undefined) return '';
     const str = Array.isArray(value) ? value.join('; ') : String(value);
@@ -597,26 +757,23 @@
     return str;
   }
 
-  function toCSV(items) {
-    const lines = [CSV_COLUMNS.join(',')];
+  function toCSV(items, columns = CSV_COLUMNS) {
+    const lines = [columns.join(',')];
     for (const item of items) {
-      const row = CSV_COLUMNS.map((col) => csvEscape(item[col]));
+      const row = columns.map((col) => csvEscape(item[col]));
       lines.push(row.join(','));
     }
     return lines.join('\r\n');
   }
 
-  function toCleanJSON(items) {
-    // Strip empty strings / empty arrays? Keep consistent schema so scripts can parse easily.
-    return JSON.stringify(
-      {
-        exported_at: new Date().toISOString(),
-        total_listings: items.length,
-        listings: items,
-      },
-      null,
-      2
-    );
+  function toCleanJSON(items, mode = 'listings') {
+    const payload = {
+      exported_at: new Date().toISOString(),
+      type: mode,
+      total: items.length,
+    };
+    payload[mode === 'buyorders' ? 'buy_orders' : 'listings'] = items;
+    return JSON.stringify(payload, null, 2);
   }
 
   function downloadFile(content, filename, mimeType) {
@@ -638,11 +795,19 @@
   }
 
   // =========================================================================
-  // Floating Shadow DOM UI (Independent of Steam's React DOM)
+  // Floating Shadow DOM UI (Only visible on /market/activelistings & /market/buyorders)
   // =========================================================================
 
-  let cachedListings = null;
+  let cachedSellListings = null;
+  let cachedBuyOrders = null;
+  let activeMode = 'listings'; // 'listings' | 'buyorders'
   let activeAbortController = null;
+
+  function detectRouteMode(pathname) {
+    if (/^\/market\/activelistings(?:\/|$)/i.test(pathname)) return 'listings';
+    if (/^\/market\/buyorders(?:\/|$)/i.test(pathname)) return 'buyorders';
+    return null;
+  }
 
   function createUI() {
     const host = document.createElement('div');
@@ -651,7 +816,15 @@
     host.style.bottom = '20px';
     host.style.right = '20px';
     host.style.zIndex = '999999';
-    document.body.appendChild(host);
+    host.style.display = 'none';
+
+    function ensureMounted() {
+      const target = document.documentElement || document.body;
+      if (target && !host.isConnected) {
+        target.appendChild(host);
+      }
+    }
+    ensureMounted();
 
     const shadow = host.attachShadow({ mode: 'open' });
 
@@ -716,6 +889,29 @@
           padding: 0 4px;
         }
         .close-btn:hover { color: #ffffff; }
+        .tabs {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          background: #14202e;
+          border-bottom: 1px solid #2a475e;
+        }
+        .tab-btn {
+          background: transparent;
+          border: none;
+          border-bottom: 2px solid transparent;
+          color: #8f98a0;
+          padding: 9px 10px;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+        }
+        .tab-btn:hover { color: #ffffff; }
+        .tab-btn.active {
+          color: #66c0f4;
+          border-bottom-color: #66c0f4;
+          background: rgba(102, 192, 244, 0.08);
+        }
         .body {
           padding: 14px;
           display: flex;
@@ -727,6 +923,7 @@
           flex-direction: column;
           gap: 6px;
         }
+        .options.hidden { display: none; }
         label.opt {
           display: flex;
           align-items: center;
@@ -830,11 +1027,15 @@
 
       <div class="panel" id="panel">
         <div class="header">
-          <div class="title">SCM Listings Exporter</div>
+          <div class="title">SCM Exporter</div>
           <button class="close-btn" id="closeBtn" title="Close">&times;</button>
         </div>
+        <div class="tabs">
+          <button class="tab-btn active" id="tabListings">Sell Listings</button>
+          <button class="tab-btn" id="tabBuyOrders">Buy Orders</button>
+        </div>
         <div class="body">
-          <div class="options">
+          <div class="options" id="sellOptions">
             <label class="opt">
               <input type="checkbox" id="optConfirm" checked />
               Include awaiting confirmation
@@ -870,6 +1071,9 @@
     const fabBtn = shadow.getElementById('fabBtn');
     const panel = shadow.getElementById('panel');
     const closeBtn = shadow.getElementById('closeBtn');
+    const tabListings = shadow.getElementById('tabListings');
+    const tabBuyOrders = shadow.getElementById('tabBuyOrders');
+    const sellOptions = shadow.getElementById('sellOptions');
     const optConfirm = shadow.getElementById('optConfirm');
     const optHold = shadow.getElementById('optHold');
     const btnJson = shadow.getElementById('btnJson');
@@ -882,9 +1086,36 @@
     const statusText = shadow.getElementById('statusText');
     const summaryBox = shadow.getElementById('summaryBox');
 
+    function currentCache() {
+      return activeMode === 'buyorders' ? cachedBuyOrders : cachedSellListings;
+    }
+
     function setOpen(isOpen) {
+      if (isOpen) {
+        ensureMounted();
+        host.style.display = 'block';
+      }
       panel.classList.toggle('open', isOpen);
       fabBtn.style.display = isOpen ? 'none' : 'flex';
+    }
+
+    function setMode(mode) {
+      activeMode = mode === 'buyorders' ? 'buyorders' : 'listings';
+      tabListings.classList.toggle('active', activeMode === 'listings');
+      tabBuyOrders.classList.toggle('active', activeMode === 'buyorders');
+      sellOptions.classList.toggle('hidden', activeMode !== 'listings');
+      btnCopy.disabled = !currentCache();
+      renderSummary(currentCache());
+      if (!activeAbortController) {
+        const label = activeMode === 'buyorders' ? 'buy orders' : 'sell listings';
+        const cached = currentCache();
+        setStatus(
+          cached
+            ? `Loaded ${cached.length} ${label}.`
+            : `Ready. Click Export JSON or CSV to fetch all ${label}.`,
+          cached ? 'ok' : ''
+        );
+      }
     }
 
     function setStatus(msg, kind = '') {
@@ -896,7 +1127,9 @@
       btnJson.disabled = busy;
       btnCsv.disabled = busy;
       btnRefresh.disabled = busy;
-      btnCopy.disabled = busy || !cachedListings;
+      tabListings.disabled = busy;
+      tabBuyOrders.disabled = busy;
+      btnCopy.disabled = busy || !currentCache();
       progressWrap.classList.toggle('visible', busy);
     }
 
@@ -905,46 +1138,65 @@
         summaryBox.classList.remove('visible');
         return;
       }
-      const proKs = items.filter((i) => i.killstreak_tier === 'Professional').length;
-      const skins = items.filter((i) => i.skin_name).length;
-      const totalReceive = items.reduce((acc, i) => acc + (i.you_receive || 0), 0);
-      const currency = (items.find((i) => i.currency) || {}).currency || '';
 
-      summaryBox.innerHTML = `
-        <div class="summary-row"><span>Total listings</span><span class="summary-val">${items.length}</span></div>
-        <div class="summary-row"><span>Pro Killstreak items</span><span class="summary-val">${proKs}</span></div>
-        <div class="summary-row"><span>Skins / War Paints</span><span class="summary-val">${skins}</span></div>
-        <div class="summary-row"><span>Total you receive</span><span class="summary-val">${totalReceive.toFixed(2)} ${currency}</span></div>
-      `;
+      if (activeMode === 'buyorders') {
+        const totalQty = items.reduce((acc, i) => acc + (i.quantity_remaining || 0), 0);
+        const totalVal = items.reduce((acc, i) => acc + (i.total_remaining_value || 0), 0);
+        const currency = (items.find((i) => i.currency) || {}).currency || '';
+        summaryBox.innerHTML = `
+          <div class="summary-row"><span>Total buy orders</span><span class="summary-val">${items.length}</span></div>
+          <div class="summary-row"><span>Remaining quantity</span><span class="summary-val">${totalQty}</span></div>
+          <div class="summary-row"><span>Total order value</span><span class="summary-val">${totalVal.toFixed(2)} ${currency}</span></div>
+        `;
+      } else {
+        const proKs = items.filter((i) => i.killstreak_tier === 'Professional').length;
+        const skins = items.filter((i) => i.skin_name).length;
+        const totalReceive = items.reduce((acc, i) => acc + (i.you_receive || 0), 0);
+        const currency = (items.find((i) => i.currency) || {}).currency || '';
+        summaryBox.innerHTML = `
+          <div class="summary-row"><span>Total listings</span><span class="summary-val">${items.length}</span></div>
+          <div class="summary-row"><span>Pro Killstreak items</span><span class="summary-val">${proKs}</span></div>
+          <div class="summary-row"><span>Skins / War Paints</span><span class="summary-val">${skins}</span></div>
+          <div class="summary-row"><span>Total you receive</span><span class="summary-val">${totalReceive.toFixed(2)} ${currency}</span></div>
+        `;
+      }
       summaryBox.classList.add('visible');
     }
 
     async function ensureFetched(forceRefresh = false) {
-      if (cachedListings && !forceRefresh) {
-        return cachedListings;
+      const existing = currentCache();
+      if (existing && !forceRefresh) {
+        return existing;
       }
 
       activeAbortController = new AbortController();
       setBusy(true);
       barFill.style.width = '0%';
-      setStatus('Fetching listings from Steam...');
+      const isBuyOrders = activeMode === 'buyorders';
+      setStatus(`Fetching ${isBuyOrders ? 'buy orders' : 'sell listings'} from Steam...`);
 
       try {
-        const items = await fetchAllListings({
-          includeConfirm: optConfirm.checked,
-          includeOnHold: optHold.checked,
-          signal: activeAbortController.signal,
-          onProgress: ({ category, fetched, total, totalCollected }) => {
-            const pct = total > 0 ? Math.min(100, Math.round((fetched / total) * 100)) : 100;
-            barFill.style.width = `${pct}%`;
-            setStatus(`Fetched ${fetched} / ${total} ${category} listings (${totalCollected} total)...`);
-          },
-        });
+        const onProgress = ({ category, fetched, total, totalCollected }) => {
+          const pct = total > 0 ? Math.min(100, Math.round((fetched / total) * 100)) : 100;
+          barFill.style.width = `${pct}%`;
+          setStatus(`Fetched ${fetched} / ${total} ${category} (${totalCollected} total)...`);
+        };
 
-        cachedListings = items;
+        const items = isBuyOrders
+          ? await fetchAllBuyOrders({ signal: activeAbortController.signal, onProgress })
+          : await fetchAllListings({
+              includeConfirm: optConfirm.checked,
+              includeOnHold: optHold.checked,
+              signal: activeAbortController.signal,
+              onProgress,
+            });
+
+        if (isBuyOrders) cachedBuyOrders = items;
+        else cachedSellListings = items;
+
         barFill.style.width = '100%';
         renderSummary(items);
-        setStatus(`Loaded ${items.length} listings.`, 'ok');
+        setStatus(`Loaded ${items.length} ${isBuyOrders ? 'buy orders' : 'listings'}.`, 'ok');
         return items;
       } catch (err) {
         setStatus(err.message || String(err), 'error');
@@ -955,17 +1207,25 @@
       }
     }
 
-    async function handleExport(format) {
+    async function handleExport(format, forcedMode = null) {
+      if (forcedMode) setMode(forcedMode);
       setOpen(true);
       try {
         const items = await ensureFetched(false);
         const slug = timestampSlug();
+        const isBuyOrders = activeMode === 'buyorders';
+        const prefix = isBuyOrders ? 'scm-buyorders' : 'scm-listings';
         if (format === 'json') {
-          downloadFile(toCleanJSON(items), `scm-listings_${slug}.json`, 'application/json;charset=utf-8');
-          setStatus(`Exported ${items.length} listings to JSON.`, 'ok');
+          downloadFile(
+            toCleanJSON(items, activeMode),
+            `${prefix}_${slug}.json`,
+            'application/json;charset=utf-8'
+          );
+          setStatus(`Exported ${items.length} ${isBuyOrders ? 'buy orders' : 'listings'} to JSON.`, 'ok');
         } else {
-          downloadFile(toCSV(items), `scm-listings_${slug}.csv`, 'text/csv;charset=utf-8');
-          setStatus(`Exported ${items.length} listings to CSV.`, 'ok');
+          const cols = isBuyOrders ? BUY_ORDER_CSV_COLUMNS : CSV_COLUMNS;
+          downloadFile(toCSV(items, cols), `${prefix}_${slug}.csv`, 'text/csv;charset=utf-8');
+          setStatus(`Exported ${items.length} ${isBuyOrders ? 'buy orders' : 'listings'} to CSV.`, 'ok');
         }
       } catch (_) {
         // Error already displayed in status
@@ -973,7 +1233,14 @@
     }
 
     fabBtn.addEventListener('click', () => setOpen(true));
-    closeBtn.addEventListener('click', () => setOpen(false));
+    closeBtn.addEventListener('click', () => {
+      setOpen(false);
+      if (!detectRouteMode(window.location.pathname)) {
+        host.style.display = 'none';
+      }
+    });
+    tabListings.addEventListener('click', () => setMode('listings'));
+    tabBuyOrders.addEventListener('click', () => setMode('buyorders'));
     btnJson.addEventListener('click', () => handleExport('json'));
     btnCsv.addEventListener('click', () => handleExport('csv'));
     btnRefresh.addEventListener('click', () => {
@@ -983,24 +1250,68 @@
       if (activeAbortController) activeAbortController.abort();
     });
     btnCopy.addEventListener('click', async () => {
-      if (!cachedListings) return;
+      const items = currentCache();
+      if (!items) return;
       try {
-        await navigator.clipboard.writeText(toCleanJSON(cachedListings));
-        setStatus(`Copied ${cachedListings.length} listings JSON to clipboard.`, 'ok');
+        await navigator.clipboard.writeText(toCleanJSON(items, activeMode));
+        setStatus(`Copied ${items.length} items JSON to clipboard.`, 'ok');
       } catch (err) {
         setStatus(`Clipboard copy failed: ${err.message}`, 'error');
       }
     });
 
-    // Invalidate cache if filter checkboxes change
-    optConfirm.addEventListener('change', () => { cachedListings = null; btnCopy.disabled = true; });
-    optHold.addEventListener('change', () => { cachedListings = null; btnCopy.disabled = true; });
+    // Invalidate sell listings cache if filter checkboxes change
+    optConfirm.addEventListener('change', () => {
+      cachedSellListings = null;
+      if (activeMode === 'listings') btnCopy.disabled = true;
+    });
+    optHold.addEventListener('change', () => {
+      cachedSellListings = null;
+      if (activeMode === 'listings') btnCopy.disabled = true;
+    });
+
+    // Show floating button only on /market/activelistings and /market/buyorders (SPA-aware)
+    let lastRouteMode = undefined;
+    function syncToRoute() {
+      ensureMounted();
+      const routeMode = detectRouteMode(window.location.pathname);
+      if (routeMode) {
+        host.style.display = 'block';
+        if (routeMode !== lastRouteMode) {
+          lastRouteMode = routeMode;
+          setMode(routeMode);
+        }
+      } else {
+        lastRouteMode = null;
+        if (!panel.classList.contains('open')) {
+          host.style.display = 'none';
+        }
+      }
+    }
+
+    const origPushState = history.pushState;
+    history.pushState = function (...args) {
+      const res = origPushState.apply(this, args);
+      syncToRoute();
+      return res;
+    };
+    const origReplaceState = history.replaceState;
+    history.replaceState = function (...args) {
+      const res = origReplaceState.apply(this, args);
+      syncToRoute();
+      return res;
+    };
+    window.addEventListener('popstate', syncToRoute);
+    setInterval(syncToRoute, 1000);
+    syncToRoute();
 
     // Tampermonkey menu shortcuts
     if (typeof GM_registerMenuCommand === 'function') {
       GM_registerMenuCommand('Open SCM Exporter', () => setOpen(true));
-      GM_registerMenuCommand('Export Listings as JSON', () => handleExport('json'));
-      GM_registerMenuCommand('Export Listings as CSV', () => handleExport('csv'));
+      GM_registerMenuCommand('Export Sell Listings (JSON)', () => handleExport('json', 'listings'));
+      GM_registerMenuCommand('Export Sell Listings (CSV)', () => handleExport('csv', 'listings'));
+      GM_registerMenuCommand('Export Buy Orders (JSON)', () => handleExport('json', 'buyorders'));
+      GM_registerMenuCommand('Export Buy Orders (CSV)', () => handleExport('csv', 'buyorders'));
     }
   }
 
