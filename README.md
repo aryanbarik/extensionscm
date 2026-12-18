@@ -15,6 +15,8 @@ Tampermonkey userscripts built for the updated Steam Community Market (React/SSR
 
 Open [Steam Community Market](https://steamcommunity.com/market/) after installing any script above.
 
+See the [TF2 marketplace naming conventions](tf2marketsnamingconventions.md) for the URL formats used by Quick Links.
+
 ## Listings Exporter Fields
 
 | Category | Fields |

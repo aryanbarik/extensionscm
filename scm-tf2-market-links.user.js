@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         Steam Community Market TF2 Quick Links
 // @namespace    https://steamcommunity.com/market
-// @version      1.1.1
+// @version      1.2.0
 // @description  Adds quick price-comparison links to Backpack.tf, Marketplace.tf, and Mannco.store on TF2 Steam Community Market item pages.
 // @author       Antigravity
 // @match        https://steamcommunity.com/market*
 // @run-at       document-idle
+// @grant        GM_xmlhttpRequest
+// @connect      sku.pricedb.io
 // ==/UserScript==
 
 (function () {
@@ -17,101 +19,217 @@
   // TF2 Market URL Builders
   // =========================================================================
 
-  const QUALITY_IDS = [
-    ['Genuine', 1],
-    ['Vintage', 3],
-    ['Unusual', 5],
-    ['Strange', 11],
-    ['Haunted', 13],
-    ["Collector's", 14],
-  ];
+  const QUALITY_IDS = {
+    Normal: 0, Genuine: 1, Vintage: 3, Unusual: 5, Unique: 6, Community: 7,
+    'Self-Made': 9, Strange: 11, Haunted: 13, "Collector's": 14, 'Decorated Weapon': 15,
+  };
 
-  const WEAR_TIERS = [
-    ['Factory New', 1],
-    ['Minimal Wear', 2],
-    ['Field-Tested', 3],
-    ['Well-Worn', 4],
-    ['Battle Scarred', 5],
-  ];
+  const WEAR_NAMES = ['Factory New', 'Minimal Wear', 'Field-Tested', 'Well-Worn', 'Battle Scarred'];
+  const KILLSTREAK_NAMES = ['Killstreak', 'Specialized Killstreak', 'Professional Killstreak'];
+  const NAME_PREFIX = /^(Strange(?!\s+(?:Part:|Filter:|Count Transfer Tool\b))|Unusual|Genuine|Vintage|Haunted|Collector's|Self-Made|Community|Normal|Unique|Decorated Weapon|Professional Killstreak|Specialized Killstreak|Killstreak|Festivized|Australium(?!\s+Gold$))\s+/i;
+  const NON_CRAFTABLE = /^(?:Non-Craftable|Uncraftable)\s+/i;
+  const catalogRequests = new Map();
 
-  function buildBackpackTfUrl(marketHashName) {
-    let working = marketHashName.trim();
+  function parseSteamName(hashName) {
+    const name = hashName.replace(/^★\s*/, '').replace(NON_CRAFTABLE, '');
+    const wearMatch = name.match(/\s+\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle[- ]Scarred)\)$/i);
+    const wear = wearMatch
+      ? WEAR_NAMES.findIndex(value => value.toLowerCase() === wearMatch[1].toLowerCase().replace('battle-', 'battle ')) + 1
+      : 0;
+    let base = wearMatch ? name.slice(0, wearMatch.index) : name;
+    const qualities = [];
+    let killstreak = 0;
+    let festive = false;
+    let australium = false;
+
+    for (let match = base.match(NAME_PREFIX); match; match = base.match(NAME_PREFIX)) {
+      const prefix = match[1].toLowerCase();
+      const quality = Object.keys(QUALITY_IDS).find(value => value.toLowerCase() === prefix);
+      if (quality) qualities.push(QUALITY_IDS[quality]);
+      else if (prefix === 'festivized') festive = true;
+      else if (prefix === 'australium') australium = true;
+      else killstreak = KILLSTREAK_NAMES.findIndex(value => value.toLowerCase() === prefix) + 1;
+      base = base.slice(match[0].length);
+    }
+
+    const kit = killstreak > 0 && /\bKit$/i.test(base);
+    const fabricator = killstreak > 0 && /\bKit Fabricator$/i.test(base);
+    const unusualifier = /\bUnusualifier$/i.test(base);
+    const chemistrySet = /\bChemistry Set(?: Series #\d+)?$/i.test(base);
+    const unusual = (hashName.startsWith('★') || qualities.includes(5)) && !unusualifier;
+    const uncraftable = NON_CRAFTABLE.test(hashName) || kit || unusualifier;
+    const quality = unusual ? 5 : qualities.at(-1) ?? (wear ? 15 : 6);
+    return { name, base, wear, quality, unusual, kit, fabricator, unusualifier, chemistrySet,
+      strange: qualities.includes(11),
+      uncraftable, killstreak, festive, australium, elevated: qualities.length > 1 && qualities.includes(11) };
+  }
+
+  function catalogGet(endpoint, value) {
+    const path = value == null ? endpoint : `${endpoint}/${encodeURIComponent(value)}`;
+    if (!catalogRequests.has(path)) {
+      const lookup = new Promise((resolve, reject) => {
+        GM_xmlhttpRequest({
+          method: 'GET',
+          url: `https://sku.pricedb.io/api/${path}`,
+          anonymous: true,
+          timeout: 6000,
+          responseType: 'json',
+          onload({ status, response }) {
+            if (status === 404) resolve(null);
+            else if (status === 200 && response?.success) resolve(response.data);
+            else reject(new Error(`PriceDB returned ${status}`));
+          },
+          onerror: reject,
+          ontimeout: reject,
+          onabort: reject,
+        });
+      }).catch(() => {
+        catalogRequests.delete(path);
+        return null;
+      });
+      catalogRequests.set(path, lookup);
+    }
+    return catalogRequests.get(path);
+  }
+
+  async function resolveItem(item, filter) {
+    const effects = item.unusual && filter ? await catalogGet('effect/list') : null;
+    const effect = Array.isArray(effects)
+      ? effects.find(entry => entry.name.toLowerCase() === filter.toLowerCase())
+      : null;
+    const lookupName = effect
+      ? item.name.replace(/\bUnusual\s+/, `Unusual ${effect.name} `)
+      : item.name;
+    let data = await catalogGet('name', lookupName);
+    if (effect && data?.effect !== effect.id) data = await catalogGet('name', item.name);
+    if (!data || typeof data.sku !== 'string' || !/^\d+;\d+(?:;[-\w]+)*$/.test(data.sku)) {
+      return null;
+    }
+
+    const needsBaseName = !data.wear && data.target == null && data.output == null
+      && data.crateseries == null && (item.base !== item.name || data.effect);
+    const [texture, effectDetails, baseItem] = await Promise.all([
+      data.paintkit == null ? null : catalogGet('paintkit', data.paintkit),
+      data.effect && (effect?.id === data.effect ? effect : catalogGet('effect', data.effect)),
+      needsBaseName ? catalogGet('sku', `${data.defindex};6`) : null,
+    ]);
+    // The Steam hash omits craftability for kits and unusualifiers. The
+    // schema's name lookup defaults to craftable when the name omits it.
+    const uncraftable = item.uncraftable || data.craftable === false;
+    return { ...data, uncraftable, texture: texture?.name, effectName: effectDetails?.name,
+      baseName: baseItem?.name };
+  }
+
+  function buildBackpackTfUrl(item, data) {
+    let base = (data?.baseName ?? item.base).replace(/^The\s+/i, '');
+    const uncraftable = data?.uncraftable ?? item.uncraftable;
+    const quality = item.unusual || data?.effect ? 5 : data?.quality ?? item.quality;
+    if (data?.effectName && base.startsWith(`${data.effectName} `)) {
+      base = base.slice(data.effectName.length + 1);
+    }
+
+    // These stats pages encode the recipe or series in their price index.
+    let stat;
+    if (data?.target && item.kit) {
+      stat = ['Kit', `${data.killstreak}-${data.target}`];
+    } else if (data?.output && data.outputQuality != null && (item.fabricator || item.chemistrySet)) {
+      stat = [item.fabricator ? 'Fabricator' : 'Chemistry Set',
+        [data.output, data.outputQuality, data.target].filter(value => value != null).join('-')];
+    } else if (data?.target && (item.unusualifier || /\bStrangifier$/i.test(item.base))) {
+      stat = [item.unusualifier ? 'Unusualifier' : 'Strangifier', data.target];
+    } else if (data?.crateseries && /\b(?:Series )?#\d+$/i.test(base)) {
+      stat = [base.replace(/\s+(?:Series )?#\d+$/i, ''), data.crateseries];
+    } else if (data && (!item.unusual || data.effect) && !data.target && !data.output
+      && (!data.wear || data.texture && base.toLowerCase().startsWith(`${data.texture.toLowerCase()} `))) {
+      if (data.wear) {
+        base = `${data.texture} | ${base.slice(data.texture.length + 1)} (${WEAR_NAMES[data.wear - 1]})`;
+      }
+      const name = [
+        data.festive && 'Festivized', KILLSTREAK_NAMES[data.killstreak - 1],
+        data.australium && 'Australium', base,
+      ].filter(Boolean).join(' ');
+      stat = [name, data.effect];
+    }
+    if (stat) {
+      let qualityName = Object.keys(QUALITY_IDS).find(value => QUALITY_IDS[value] === quality) ?? 'Unique';
+      if (data.quality2 === 11) qualityName = data.wear ? 'Strange' : `Strange ${qualityName}`;
+      const path = [qualityName, stat[0], 'Tradable', uncraftable ? 'Non-Craftable' : 'Craftable'];
+      if (stat[1] != null) path.push(stat[1]);
+      return { href: `https://backpack.tf/stats/${path.map(encodeURIComponent).join('/')}` };
+    }
+
     const params = new URLSearchParams();
-
-    // Detect Wear tier
-    for (const [wearName, tier] of WEAR_TIERS) {
-      const re = new RegExp(`\\s*\\(${wearName}\\)\\s*$`, 'i');
-      if (re.test(working)) {
-        params.set('wear_tier', String(tier));
-        working = working.replace(re, '').trim();
-        break;
+    if (item.kit || item.fabricator) {
+      const target = base.match(/^(.+)\s+Kit(?: Fabricator)?$/i);
+      if (target) {
+        params.set('item_type', 'target');
+        base = target[1];
       }
     }
-
-    // Detect Quality prefix (note: "Strange Unusual ..." -> Unusual takes primary quality)
-    let matchedQuality = null;
-    for (const [qName, qId] of QUALITY_IDS) {
-      const re = new RegExp(`^${qName.replace("'", "'")}\\s+`, 'i');
-      if (re.test(working)) {
-        // Keep Strange + Unusual as Unusual (elevated strange is a separate flag on bp.tf)
-        if (qName === 'Strange' && /^Strange\s+Unusual\s+/i.test(working)) {
-          working = working.replace(/^Strange\s+/i, '').trim();
-          params.set('elevated', '11');
-          continue;
-        }
-        matchedQuality = qId;
-        working = working.replace(re, '').trim();
-        break;
-      }
+    if (data?.texture && base.toLowerCase().startsWith(`${data.texture.toLowerCase()} `)) {
+      base = base.slice(data.texture.length + 1);
+      params.set('texture_name', data.texture);
     }
-    if (matchedQuality !== null) {
-      params.set('quality', String(matchedQuality));
-    }
-
-    // Detect Killstreak tier
-    if (/^Professional Killstreak\s+/i.test(working)) {
-      params.set('killstreak_tier', '3');
-      // Only strip prefix if it's a weapon (not a Kit or Fabricator, whose item name includes it)
-      if (!/\bKit(?:\s+Fabricator)?$/i.test(working)) {
-        working = working.replace(/^Professional Killstreak\s+/i, '').trim();
-      }
-    } else if (/^Specialized Killstreak\s+/i.test(working)) {
-      params.set('killstreak_tier', '2');
-      if (!/\bKit(?:\s+Fabricator)?$/i.test(working)) {
-        working = working.replace(/^Specialized Killstreak\s+/i, '').trim();
-      }
-    } else if (/^Killstreak\s+/i.test(working)) {
-      params.set('killstreak_tier', '1');
-      if (!/\bKit(?:\s+Fabricator)?$/i.test(working)) {
-        working = working.replace(/^Killstreak\s+/i, '').trim();
-      }
-    }
-
-    // Detect Festivized
-    if (/^Festivized\s+/i.test(working)) {
-      params.set('festivized', '1');
-      working = working.replace(/^Festivized\s+/i, '').trim();
-    }
-
-    // Strip leading "The " for backpack.tf item lookup
-    working = working.replace(/^The\s+/i, '').trim();
-
-    params.set('item', working);
-    return `https://backpack.tf/classifieds?${params.toString()}`;
+    params.set('item', base);
+    // Strange skins can use primary Strange quality or an elevated counter.
+    params.set('quality', String(quality));
+    if (data?.quality2 === 11 || (!data && item.elevated)) params.set('elevated', '11');
+    if (data?.wear || item.wear) params.set('wear_tier', String(data?.wear || item.wear));
+    if (uncraftable) params.set('craftable', '0');
+    if (item.killstreak) params.set('killstreak_tier', String(item.killstreak));
+    if (item.australium) params.set('australium', '1');
+    if (data?.effect) params.set('particle', String(data.effect));
+    return { href: `https://backpack.tf/classifieds?${params}`, search: true };
   }
 
-  function buildMarketplaceTfUrl(marketHashName) {
-    return `https://marketplace.tf/browse/tf2?search=${encodeURIComponent(marketHashName)}`;
+  function buildMarketplaceTfLink(item, data) {
+    if (data && (!item.unusual || data.effect)) {
+      const sku = data.sku.split(';');
+      if (data.uncraftable && !sku.includes('uncraftable')) {
+        const modifier = sku.findIndex(part => /^(?:untradable|australium|kt-|festive|td-|od-|oq-)/.test(part));
+        sku.splice(modifier === -1 ? sku.length : modifier, 0, 'uncraftable');
+      }
+      return { href: `https://marketplace.tf/items/tf2/${sku.join(';')}` };
+    }
+    const searchName = item.killstreak > 1
+      ? item.name.replace(/\b(Professional|Specialized) Killstreak\b/, '$1')
+      : item.name;
+    const params = new URLSearchParams({ sterm: searchName });
+    if (item.unusual) {
+      // The Steam page pools effects, and Marketplace names them individually.
+      params.set('sterm', item.wear ? `${item.base} (${WEAR_NAMES[item.wear - 1]})` : item.base);
+      params.set('squality[]', String(data?.quality ?? item.quality));
+      if (!data && item.wear) params.append('squality[]', '15');
+      if (item.strange) params.set('sstrange', '1');
+      if (item.killstreak) params.set('skillstreak', String(item.killstreak));
+      if (item.australium) params.set('saustralium', '1');
+    }
+    return { href: `https://marketplace.tf/browse/tf2?${params}`, search: true };
   }
 
-  function buildManncoStoreUrl(marketHashName) {
-    return `https://mannco.store/market?search=${encodeURIComponent(marketHashName)}`;
+  function buildManncoStoreLink(item, data) {
+    if (item.name === 'Mann Co. Supply Crate Key' && !(data?.uncraftable ?? item.uncraftable)) {
+      return { href: 'https://mannco.store/item/1' };
+    }
+    if (!data || (item.unusual && !data.effectName)) {
+      return { href: `https://mannco.store/tf2?${new URLSearchParams({ search: item.name })}`, search: true };
+    }
+    let name = item.name;
+    if (data.effectName && name.startsWith(`${data.effectName} `)) {
+      name = name.slice(data.effectName.length + 1);
+      if (!/^Unusual\s/.test(name)) name = `Unusual ${name}`;
+    }
+    const slug = [data.uncraftable && 'uncraftable', data.effectName, name]
+      .filter(Boolean).join(' ')
+      .normalize('NFKD').replace(/[^a-zA-Z0-9\s-]/g, '').toLowerCase()
+      .replace(/[\s-]+/g, '-').replace(/^-|-$/g, '');
+    return { href: `https://mannco.store/item/440-${slug}` };
   }
 
   function extractTf2MarketHashName(pathname) {
-    const match = pathname.match(/^\/market\/listings\/440\/([^/?#]+)(?:\/([^/?#]+))?/);
+    const match = pathname.match(/^\/market\/listings\/440\/([^/]+)(?:\/([^/]+))?\/?$/);
     if (!match) return null;
-    // Steam 2026 grouped items use /market/listings/440/<group>/<bucket_hash_name>
+    // Steam grouped items use /market/listings/440/<group>/<bucket_hash_name>.
     const raw = match[2] || match[1];
     try {
       return decodeURIComponent(raw);
@@ -203,26 +321,43 @@
   const linkMp = shadow.getElementById('linkMp');
   const linkMc = shadow.getElementById('linkMc');
 
-  let lastHashName = null;
+  let lastRoute = null;
+
+  function updateLink(anchor, name, { href, search }) {
+    anchor.href = href;
+    anchor.textContent = `${name}${search ? ' search' : ''} ↗`;
+  }
+
+  function renderLinks(item, data) {
+    updateLink(linkBp, 'Backpack.tf', buildBackpackTfUrl(item, data));
+    updateLink(linkMp, 'Marketplace.tf', buildMarketplaceTfLink(item, data));
+    updateLink(linkMc, 'Mannco.store', buildManncoStoreLink(item, data));
+  }
 
   function syncToUrl() {
     ensureMounted();
-    const hashName = extractTf2MarketHashName(window.location.pathname);
+    const { pathname, search } = window.location;
+    const hashName = extractTf2MarketHashName(pathname);
     if (!hashName) {
       host.style.display = 'none';
-      lastHashName = null;
+      lastRoute = null;
       return;
     }
 
     host.style.display = 'block';
-    if (hashName === lastHashName) return;
-    lastHashName = hashName;
+    const filter = new URLSearchParams(search).get('filter')?.trim().replace(/^[★"\s]+|"$/g, '');
+    if (lastRoute?.hashName === hashName && lastRoute.filter === filter) return;
+    const route = { hashName, filter };
+    lastRoute = route;
 
     itemLabel.textContent = hashName;
     itemLabel.title = hashName;
-    linkBp.href = buildBackpackTfUrl(hashName);
-    linkMp.href = buildMarketplaceTfUrl(hashName);
-    linkMc.href = buildManncoStoreUrl(hashName);
+    const item = parseSteamName(hashName);
+    renderLinks(item, null);
+    resolveItem(item, filter).then(data => {
+      // Results may arrive after Steam has switched to another item.
+      if (data && lastRoute === route) renderLinks(item, data);
+    });
   }
 
   // Watch SPA route changes (Steam Market 2026 uses React Router / History API)
